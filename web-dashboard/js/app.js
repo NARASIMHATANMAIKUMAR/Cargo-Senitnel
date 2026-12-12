@@ -31,6 +31,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const shakeStepMed = document.getElementById('shakeStepMed');
   const shakeStepIntense = document.getElementById('shakeStepIntense');
   const shakeChangeTimeEl = document.getElementById('shakeChangeTime');
+  const motionSparkline = document.getElementById('motionSparkline');
+  const sparklinePeakEl = document.getElementById('sparklinePeak');
+  const motionHistory = new Array(20).fill(0);
 
   // Live Sensor Elements
   const axDisplay = document.getElementById('axDisplay');
@@ -138,16 +141,28 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!live) return;
 
     // Security Card
-    const isSecure = (live.parcelState === 'SECURE');
+    const stateStr = (live.parcelState || 'UNKNOWN').toUpperCase();
     if (securityBadge) {
-      securityBadge.className = isSecure ? 'security-badge secure' : 'security-badge open';
-      securityBadge.innerHTML = isSecure 
-        ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>`
-        : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 9.9-1"></path></svg>`;
+      if (stateStr === 'SECURE') {
+        securityBadge.className = 'security-badge secure';
+        securityBadge.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>`;
+      } else if (stateStr === 'OPENED') {
+        securityBadge.className = 'security-badge open';
+        securityBadge.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 9.9-1"></path></svg>`;
+      } else {
+        securityBadge.className = 'security-badge unknown';
+        securityBadge.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`;
+      }
     }
 
     if (securityStateText) {
-      securityStateText.textContent = isSecure ? 'SECURE' : 'PARCEL OPENED';
+      if (stateStr === 'SECURE') {
+        securityStateText.textContent = 'SECURE';
+      } else if (stateStr === 'OPENED') {
+        securityStateText.textContent = 'PARCEL OPENED';
+      } else {
+        securityStateText.textContent = 'UNKNOWN / AWAITING DATA';
+      }
     }
 
     if (openCountEl) openCountEl.textContent = live.openCount || 0;
@@ -176,14 +191,98 @@ document.addEventListener('DOMContentLoaded', () => {
     if (ayDisplay) ayDisplay.textContent = acc.ay;
     if (azDisplay) azDisplay.textContent = acc.az;
     if (motionScoreEl) motionScoreEl.textContent = acc.motionScore || 0;
+    drawMotionSparkline(acc.motionScore || 0, shake);
 
     // MPU Status
     if (mpuStatusEl) {
       const ok = (live.mpuStatus === 'OK');
       mpuStatusEl.textContent = ok ? 'OK' : 'SENSOR ERROR';
-      mpuStatusEl.style.color = ok ? '#10b981' : '#ef4444';
+      mpuStatusEl.style.color = ok ? '#2d6a4f' : '#b83b3b';
     }
   }
+
+  function drawMotionSparkline(score, shakeLevel) {
+    if (!motionSparkline) return;
+    motionHistory.push(Number(score) || 0);
+    if (motionHistory.length > 30) motionHistory.shift();
+
+    const peak = Math.max(0, ...motionHistory);
+    if (sparklinePeakEl) sparklinePeakEl.textContent = `Peak: ${peak}`;
+
+    const dpr = window.devicePixelRatio || 1;
+    const width = motionSparkline.clientWidth || 260;
+    const height = 58;
+    motionSparkline.width = width * dpr;
+    motionSparkline.height = height * dpr;
+
+    const ctx = motionSparkline.getContext('2d');
+    if (!ctx) return;
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, width, height);
+
+    const maxVal = Math.max(400, peak * 1.25);
+    const padY = 6;
+    const usableH = height - padY * 2;
+
+    // Baseline guide
+    ctx.strokeStyle = 'rgba(132, 129, 121, 0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, height - padY);
+    ctx.lineTo(width, height - padY);
+    ctx.stroke();
+
+    // Dashed medium-threshold guide (1200) when in range
+    if (maxVal >= 1200) {
+      const medY = height - padY - (1200 / maxVal) * usableH;
+      ctx.strokeStyle = 'rgba(176, 110, 30, 0.35)';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(0, medY);
+      ctx.lineTo(width, medY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    const strokeColor = shakeLevel === 'INTENSE' ? '#b83b3b' : (shakeLevel === 'MEDIUM' ? '#b06e1e' : '#2d6a4f');
+    const fillColor = shakeLevel === 'INTENSE' ? 'rgba(184, 59, 59, 0.16)' : (shakeLevel === 'MEDIUM' ? 'rgba(176, 110, 30, 0.16)' : 'rgba(45, 106, 79, 0.14)');
+
+    const count = motionHistory.length;
+    const stepX = width / (count - 1);
+
+    ctx.beginPath();
+    let lastX = 0;
+    let lastY = height - padY;
+    motionHistory.forEach((val, idx) => {
+      const x = idx * stepX;
+      const y = height - padY - (Math.min(val, maxVal) / maxVal) * usableH;
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+      lastX = x;
+      lastY = y;
+    });
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    // Soft area fill under the line
+    ctx.lineTo(width, height - padY);
+    ctx.lineTo(0, height - padY);
+    ctx.closePath();
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+
+    // Live endpoint dot
+    ctx.beginPath();
+    ctx.arc(lastX, lastY, 3, 0, Math.PI * 2);
+    ctx.fillStyle = strokeColor;
+    ctx.fill();
+  }
+
+  // Draw initial baseline sparkline immediately on load
+  drawMotionSparkline(0, 'LOW');
 
   function escapeHtml(str) {
     if (str === null || str === undefined) return '';
