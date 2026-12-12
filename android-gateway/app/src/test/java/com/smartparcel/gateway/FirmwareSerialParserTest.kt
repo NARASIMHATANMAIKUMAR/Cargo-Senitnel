@@ -149,4 +149,38 @@ class FirmwareSerialParserTest {
         val msg = parser.parseLine(garbage)
         assertTrue(msg is FirmwareMessage.UnknownMessage)
     }
+
+    @Test
+    fun testParseDropDetectedEvent() {
+        val line = "EVENT=DROP_DETECTED,IMPACT=HIGH,OPEN_COUNT=4"
+        val msg = parser.parseLine(line)
+        assertTrue(msg is FirmwareMessage.EventMessage)
+        val event = msg as FirmwareMessage.EventMessage
+        assertEquals("DROP_DETECTED", event.eventType)
+        assertEquals(4L, event.openCount)
+    }
+
+    @Test
+    fun testParseRotationDetectedEvent() {
+        val line = "EVENT=ROTATION_DETECTED,GX=1200,GY=-4500,GZ=23000,OPEN_COUNT=2"
+        val msg = parser.parseLine(line)
+        assertTrue(msg is FirmwareMessage.EventMessage)
+        val event = msg as FirmwareMessage.EventMessage
+        assertEquals("ROTATION_DETECTED", event.eventType)
+        assertEquals(2L, event.openCount)
+    }
+
+    @Test
+    fun testParseExtendedTelemetryWithGyro() {
+        val line = "STATUS=SECURE,REED=CLOSED,OPEN_COUNT=0,SHAKE=LOW,AX=120,AY=-340,AZ=8180,GX=50,GY=-20,GZ=10,ROTATION=NORMAL,MPU=OK"
+        val msg = parser.parseLine(line)
+        assertTrue(msg is FirmwareMessage.StatusTelemetry)
+        val status = msg as FirmwareMessage.StatusTelemetry
+        assertEquals("SECURE", status.status)
+        assertEquals("CLOSED", status.reedState)
+        assertEquals(120, status.ax)
+        assertEquals(-340, status.ay)
+        assertEquals(8180, status.az)
+        assertEquals("OK", status.mpuStatus)
+    }
 }

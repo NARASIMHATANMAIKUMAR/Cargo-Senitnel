@@ -222,7 +222,32 @@ function runTests() {
   parser.feed('EVENT=STARTUP,STATUS=READY\r\nEVENT=STARTUP,STATUS=INITIALIZING\n');
   console.log('✓ Test 13 Passed: CRLF and LF delimiters handled cleanly');
 
-  console.log('--- ALL FIRMWARE PARSER TESTS PASSED (13/13) ---');
+  // Test 14: DROP_DETECTED event parsing
+  const t14 = parser.parseLine('EVENT=DROP_DETECTED,IMPACT=HIGH,OPEN_COUNT=4');
+  assert.strictEqual(t14.type, 'EVENT');
+  assert.strictEqual(t14.eventType, 'DROP_DETECTED');
+  assert.strictEqual(t14.openCount, 4);
+  console.log('✓ Test 14 Passed: DROP_DETECTED event parsed cleanly');
+
+  // Test 15: ROTATION_DETECTED event parsing
+  const t15 = parser.parseLine('EVENT=ROTATION_DETECTED,GX=1200,GY=-4500,GZ=23000,OPEN_COUNT=2');
+  assert.strictEqual(t15.type, 'EVENT');
+  assert.strictEqual(t15.eventType, 'ROTATION_DETECTED');
+  assert.strictEqual(t15.openCount, 2);
+  console.log('✓ Test 15 Passed: ROTATION_DETECTED event parsed cleanly');
+
+  // Test 16: Extended status telemetry with GX/GY/GZ/ROTATION
+  const t16 = parser.parseLine('STATUS=SECURE,REED=CLOSED,OPEN_COUNT=0,SHAKE=LOW,AX=120,AY=-340,AZ=8180,GX=50,GY=-20,GZ=10,ROTATION=NORMAL,MPU=OK');
+  assert.strictEqual(t16.type, 'STATUS_TELEMETRY');
+  assert.strictEqual(t16.status, 'SECURE');
+  assert.strictEqual(t16.reedState, 'CLOSED');
+  assert.strictEqual(t16.ax, 120);
+  assert.strictEqual(t16.ay, -340);
+  assert.strictEqual(t16.az, 8180);
+  assert.strictEqual(t16.mpuStatus, 'OK');
+  console.log('✓ Test 16 Passed: Extended status telemetry with Gyro & Rotation parsed cleanly');
+
+  console.log('--- ALL FIRMWARE PARSER TESTS PASSED (16/16) ---');
 }
 
 try {

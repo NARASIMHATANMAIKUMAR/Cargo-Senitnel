@@ -27,7 +27,8 @@ class LocationProvider(private val context: Context) {
     private val _currentLocation = MutableStateFlow<LocationFix?>(null)
     val currentLocation: StateFlow<LocationFix?> = _currentLocation
 
-    private var isSharingEnabled = true
+    var isSharingEnabled = true
+        private set
     private var isTracking = false
 
     private val locationCallback = object : LocationCallback() {

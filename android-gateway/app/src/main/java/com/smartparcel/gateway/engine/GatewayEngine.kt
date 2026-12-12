@@ -35,6 +35,8 @@ class GatewayEngine(private val context: Context) {
     companion object {
         private const val TAG = "GatewayEngine"
 
+        private const val ACCEL_1G_BASELINE = 8192 // +/-4g sensitivity: 8192 LSB/g
+
         @Volatile
         private var instance: GatewayEngine? = null
 
@@ -74,10 +76,15 @@ class GatewayEngine(private val context: Context) {
     private var currentParcelState: String = "SECURE"
     private var currentReedState: String = "CLOSED"
     private var currentOpenCount: Long = 0L
+    private var lastOpenedTimestamp: Long? = null
     private var currentShakeLevel: String = "LOW"
     private var currentAx: Int = 0
     private var currentAy: Int = 0
-    private var currentAz: Int = 16384
+    private var currentAz: Int = ACCEL_1G_BASELINE
+    private var prevAx: Int = 0
+    private var prevAy: Int = 0
+    private var prevAz: Int = ACCEL_1G_BASELINE
+    private var isFirstAccelSample: Boolean = true
     private var currentMpuStatus: String = "OK"
     private var lastSensorPacketTime: Long? = null
 
@@ -153,7 +160,7 @@ class GatewayEngine(private val context: Context) {
 
     private fun initMessageProcessing() {
         engineScope.launch {
-            bluetoothManager.messagesFlow.collectLatest { message ->
+            bluetoothManager.messagesFlow.collect { message ->
                 lastSensorPacketTime = System.currentTimeMillis()
                 handleFirmwareMessage(message)
             }
@@ -192,6 +199,7 @@ class GatewayEngine(private val context: Context) {
                     "PARCEL_OPENED" -> {
                         currentParcelState = "OPENED"
                         currentReedState = "OPEN"
+                        lastOpenedTimestamp = now
                         if (message.openCount != null) {
                             currentOpenCount = message.openCount
                         } else {
@@ -268,18 +276,63 @@ class GatewayEngine(private val context: Context) {
                         )
                         firebaseService.recordEvent(event)
                     }
+
+                    "DROP_DETECTED" -> {
+                        if (message.openCount != null) {
+                            currentOpenCount = message.openCount
+                        }
+                        updateNotificationStatus("⚠️ IMPACT ALERT: Parcel Drop Detected!")
+                        val event = ParcelEvent(
+                            parcelId = currentParcelId,
+                            gatewayId = getGatewayId(),
+                            eventType = "DROP_DETECTED",
+                            description = "Freefall followed by severe impact detected.",
+                            severity = "CRITICAL",
+                            openCount = currentOpenCount,
+                            shakeLevel = currentShakeLevel,
+                            location = buildLocationPayload(),
+                            gatewayTimestamp = now
+                        )
+                        firebaseService.recordEvent(event)
+                    }
+
+                    "ROTATION_DETECTED" -> {
+                        if (message.openCount != null) {
+                            currentOpenCount = message.openCount
+                        }
+                        updateNotificationStatus("⚠️ TUMBLE ALERT: Rapid Rotation Detected!")
+                        val event = ParcelEvent(
+                            parcelId = currentParcelId,
+                            gatewayId = getGatewayId(),
+                            eventType = "ROTATION_DETECTED",
+                            description = "High angular velocity / tumble rotation detected by gyroscope.",
+                            severity = "WARNING",
+                            openCount = currentOpenCount,
+                            shakeLevel = currentShakeLevel,
+                            location = buildLocationPayload(),
+                            gatewayTimestamp = now
+                        )
+                        firebaseService.recordEvent(event)
+                    }
                 }
                 syncLiveStateToCloud()
             }
 
             is FirmwareMessage.StatusTelemetry -> {
-                // If status indicates OPENED or reedState is OPEN, preserve OPENED
-                currentParcelState = if (message.status == "OPENED" || message.reedState == "OPEN") "OPENED" else "SECURE"
-                if (message.reedState != "UNKNOWN") {
-                    currentReedState = message.reedState
+                if (message.reedState == "OPEN" || message.status == "OPENED") {
+                    currentParcelState = "OPENED"
+                    currentReedState = "OPEN"
+                } else if (message.reedState == "CLOSED" && message.status == "SECURE") {
+                    currentParcelState = "SECURE"
+                    currentReedState = "CLOSED"
                 }
-                // Do not reset count if message omitted the field
+                // If message.reedState is UNKNOWN, preserve previous verified state
+
+                // Update openCount and track lastOpenedTimestamp if count increased
                 if (message.openCount != null) {
+                    if (message.openCount > currentOpenCount) {
+                        lastOpenedTimestamp = now
+                    }
                     currentOpenCount = message.openCount
                 }
                 // Do not reset shake level if malformed or omitted
@@ -338,19 +391,29 @@ class GatewayEngine(private val context: Context) {
         val devName = (btState as? BluetoothConnectionState.Connected)?.deviceName
         val devAddr = (btState as? BluetoothConnectionState.Connected)?.deviceAddress
 
+        val deltaScore = if (isFirstAccelSample) {
+            isFirstAccelSample = false
+            0
+        } else {
+            Math.abs(currentAx - prevAx) + Math.abs(currentAy - prevAy) + Math.abs(currentAz - prevAz)
+        }
+        prevAx = currentAx
+        prevAy = currentAy
+        prevAz = currentAz
+
         val state = ParcelState(
             parcelId = currentParcelId,
             gatewayId = getGatewayId(),
             parcelState = currentParcelState,
             reedState = currentReedState,
             openCount = currentOpenCount,
-            lastOpenedTimestamp = if (currentOpenCount > 0) System.currentTimeMillis() else null,
+            lastOpenedTimestamp = lastOpenedTimestamp,
             shakeLevel = currentShakeLevel,
             accelerometer = AccelerometerData(
                 ax = currentAx,
                 ay = currentAy,
                 az = currentAz,
-                motionScore = Math.abs(currentAx) + Math.abs(currentAy) + Math.abs(currentAz - 16384)
+                motionScore = deltaScore
             ),
             mpuStatus = currentMpuStatus,
             location = buildLocationPayload(),
@@ -361,7 +424,7 @@ class GatewayEngine(private val context: Context) {
                 gatewayOnline = firebaseService.isNetworkAvailable.value,
                 gatewayNetworkType = if (firebaseService.isNetworkAvailable.value) "WIFI" else "NONE",
                 lastSensorReceivedTimestamp = lastSensorPacketTime,
-                lastCloudUploadTimestamp = System.currentTimeMillis()
+                lastCloudUploadTimestamp = firebaseService.lastSuccessfulUploadTime.value
             ),
             updatedAt = System.currentTimeMillis()
         )
@@ -393,6 +456,7 @@ class GatewayEngine(private val context: Context) {
     }
 
     private fun buildLocationPayload(): LocationPayload? {
+        if (!locationProvider.isSharingEnabled) return null
         val fix = locationProvider.currentLocation.value ?: return null
         if (!fix.isValid()) return null
 
@@ -404,7 +468,7 @@ class GatewayEngine(private val context: Context) {
             speed = fix.speed,
             timestamp = fix.timestamp,
             source = "PHONE_PROXY",
-            isSharingEnabled = true
+            isSharingEnabled = locationProvider.isSharingEnabled
         )
     }
 
@@ -413,6 +477,13 @@ class GatewayEngine(private val context: Context) {
     }
 
     private fun getGatewayId(): String {
-        return "ANDROID-GW-" + android.os.Build.MODEL
+        val prefs = context.getSharedPreferences("smart_parcel_gateway_prefs", Context.MODE_PRIVATE)
+        var uuid = prefs.getString("gateway_uuid", null)
+        if (uuid == null) {
+            uuid = java.util.UUID.randomUUID().toString()
+            prefs.edit().putString("gateway_uuid", uuid).apply()
+        }
+        val cleanModel = android.os.Build.MODEL.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        return "GW-$cleanModel-${uuid.take(8).uppercase()}"
     }
 }

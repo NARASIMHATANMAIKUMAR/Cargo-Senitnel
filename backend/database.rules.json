@@ -49,7 +49,7 @@
               ".validate": "newData.isString() && newData.val() === $eventId"
             },
             "eventType": {
-              ".validate": "newData.val() === 'PARCEL_OPENED' || newData.val() === 'PARCEL_CLOSED' || newData.val() === 'SHAKE_LEVEL_CHANGED' || newData.val() === 'MPU_ERROR' || newData.val() === 'GATEWAY_STATUS'"
+              ".validate": "newData.val() === 'PARCEL_OPENED' || newData.val() === 'PARCEL_CLOSED' || newData.val() === 'SHAKE_LEVEL_CHANGED' || newData.val() === 'MPU_ERROR' || newData.val() === 'GATEWAY_STATUS' || newData.val() === 'DROP_DETECTED' || newData.val() === 'ROTATION_DETECTED'"
             },
             "severity": {
               ".validate": "newData.val() === 'INFO' || newData.val() === 'WARNING' || newData.val() === 'CRITICAL'"
